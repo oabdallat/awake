@@ -1,0 +1,47 @@
+# Push a tag like v0.2.0 (matching the version in Cargo.toml) to publish a GitHub release with a
+# .deb and a tarball. Both hold a static (musl) binary, so they run on any x86_64 distro.
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != Cargo.toml $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Test and build
+        run: |
+          rustup target add "$TARGET"
+          cargo test --locked
+          cargo build --release --locked --target "$TARGET"
+
+      - name: Package
+        run: |
+          mkdir dist
+          cargo install cargo-deb --locked
+          cargo deb --no-build --target "$TARGET" --output dist/
+          d=awake-$VERSION-x86_64-linux
+          mkdir -p "$d/assets/icons" "$d/packaging"
+          cp "target/$TARGET/release/awake" install.sh LICENSE README.md "$d/"
+          cp assets/icons/awake.svg assets/icons/awake-*-symbolic.svg "$d/assets/icons/"
+          cp packaging/awake.desktop "$d/packaging/"
+          tar -czf "dist/$d.tar.gz" "$d"
+          (cd dist && sha256sum * > SHA256SUMS)
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes

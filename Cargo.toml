@@ -1,9 +1,9 @@
 [package]
 name = "awake"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
-description = "Keep a KDE Plasma PC awake for a set time, from the tray or the command line"
+description = "Keep a Linux PC awake for a set time, from the tray or the command line"
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
@@ -17,3 +17,22 @@ lto = true
 strip = true
 codegen-units = 1
 panic = "abort"
+
+# `cargo deb` (https://github.com/kornelski/cargo-deb); the release workflow builds a static musl binary
+[package.metadata.deb]
+maintainer = "Osama Abdallat <12846284+oabdallat@users.noreply.github.com>"
+copyright = "2026 Osama Abdallat"
+section = "utils"
+recommends = "kdialog | zenity"
+extended-description = """\
+Keeps the PC from sleeping for a set time (like PowerToys Awake), from a system tray icon or the \
+command line. Works on KDE Plasma, GNOME (with the AppIndicator extension for the tray) and other \
+desktops; the screen can optionally stay on too."""
+assets = [
+  ["target/release/awake", "usr/bin/", "755"],
+  ["packaging/awake.desktop", "usr/share/applications/", "644"],
+  ["assets/icons/awake.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["assets/icons/awake-on-symbolic.svg", "usr/share/icons/hicolor/scalable/status/", "644"],
+  ["assets/icons/awake-off-symbolic.svg", "usr/share/icons/hicolor/scalable/status/", "644"],
+  ["README.md", "usr/share/doc/awake/", "644"],
+]

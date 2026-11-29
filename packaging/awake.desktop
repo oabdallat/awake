@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Awake
+GenericName=Keep Awake
+Comment=Keep the PC awake for a set time
+Exec=awake --tray
+Icon=awake
+Terminal=false
+StartupNotify=false
+Categories=Utility;
+Keywords=caffeine;sleep;suspend;screensaver;inhibit;

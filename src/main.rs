@@ -1,4 +1,4 @@
-//! awake - keep the PC awake for a while (like PowerToys Awake), for KDE Plasma.
+//! awake - keep the PC awake for a while (like PowerToys Awake), for Linux desktops.
 //!
 //!   awake --tray            system tray app
 //!   awake                   stay awake until Ctrl+C
@@ -13,21 +13,23 @@ use ksni::{MenuItem, ToolTip};
 use std::collections::HashMap;
 use std::process::{Command, exit};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::{env, fs, path::PathBuf, thread};
+use std::{env, fs, io, path::PathBuf, thread};
 use zbus::blocking::Connection;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
-use zbus::zvariant::{OwnedFd, Value};
+use zbus::zvariant::{OwnedFd, OwnedObjectPath, Value};
 
 const APP: &str = "awake";
 const BUS_NAME: &str = "io.github.oabdallat.awake";
-const ICON_ON: &str = "awake-on";
-const ICON_OFF: &str = "awake-off";
+// "-symbolic" + fill-only paths: GNOME/COSMIC recolour these, Plasma uses the embedded colour scheme.
+const ICON_ON: &str = "awake-on-symbolic";
+const ICON_OFF: &str = "awake-off-symbolic";
 /// (path under the hicolor theme, contents) — embedded so the binary is self-contained.
 const ICONS: [(&str, &str); 3] = [
-    ("scalable/status/awake-on.svg", include_str!("../assets/icons/awake-on.svg")),
-    ("scalable/status/awake-off.svg", include_str!("../assets/icons/awake-off.svg")),
+    ("scalable/status/awake-on-symbolic.svg", include_str!("../assets/icons/awake-on-symbolic.svg")),
+    ("scalable/status/awake-off-symbolic.svg", include_str!("../assets/icons/awake-off-symbolic.svg")),
     ("scalable/apps/awake.svg", include_str!("../assets/icons/awake.svg")),
 ];
+const DESKTOP_ENTRY: &str = include_str!("../packaging/awake.desktop");
 const USAGE: &str = "usage: awake [WHEN] [-s|--screen-off] | awake --tray
 
   WHEN   90m, 1h30m, 2h, 45 (minutes) or a clock time like 17:30.
@@ -92,12 +94,14 @@ fn describe(deadline: Deadline) -> String {
 
 // ---------- inhibiting ----------
 
-/// Holds the sleep (and optionally screen) inhibitions. Plasma drops them when our D-Bus
-/// connection closes, so they also go away if the process crashes or is killed.
+/// Holds the sleep (and optionally screen) inhibitions. Every backend drops them when our D-Bus
+/// connection closes (or the logind fd), so they also go away if the process crashes or is killed.
+/// Tried in order: the freedesktop APIs (Plasma, Xfce, …), the desktop portal (GNOME, COSMIC, …), logind.
 struct Inhibitor {
     bus: Connection,
     cookies: Vec<(Api, u32)>,
-    logind_fd: Option<OwnedFd>,                      // fallback off Plasma: held while open
+    portal: Option<OwnedObjectPath>, // Request handle; closing it ends the inhibition
+    logind_fd: Option<OwnedFd>,      // last resort: held while open
 }
 
 type Api = (&'static str, &'static str, &'static str); // (service, path, interface)
@@ -108,10 +112,11 @@ const POWER: Api = (
 );
 const SCREEN: Api =
     ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver");
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
 
 impl Inhibitor {
     fn new(bus: Connection) -> Self {
-        Self { bus, cookies: vec![], logind_fd: None }
+        Self { bus, cookies: vec![], portal: None, logind_fd: None }
     }
 
     fn inhibit(&mut self, api: Api, why: &str) -> bool {
@@ -128,38 +133,52 @@ impl Inhibitor {
 
     fn acquire(&mut self, display: bool, why: &str) {
         self.release();
-        let mut ok = self.inhibit(POWER, why);
-        if display {
-            ok &= self.inhibit(SCREEN, why);
+        // AWAKE_BACKEND=portal|logind skips the earlier backends (for testing them on Plasma).
+        let skip = env::var("AWAKE_BACKEND").unwrap_or_default();
+        if skip.is_empty() {
+            if self.inhibit(POWER, why) && (!display || self.inhibit(SCREEN, why)) {
+                return;
+            }
+            self.release(); // drop a half-done attempt
         }
-        if !ok {
-            // Not on Plasma (or a service is missing): ask logind directly.
-            let what = if display { "idle:sleep" } else { "sleep" };
-            self.logind_fd = Connection::system()
-                .and_then(|sys| {
-                    let m = sys.call_method(
-                        Some("org.freedesktop.login1"),
-                        "/org/freedesktop/login1",
-                        Some("org.freedesktop.login1.Manager"),
-                        "Inhibit",
-                        &(what, APP, why, "block"),
-                    )?;
-                    m.body().deserialize::<OwnedFd>()
-                })
-                .inspect_err(|e| eprintln!("awake: could not inhibit sleep: {e}"))
-                .ok();
+        if skip != "logind" {
+            let flags: u32 = if display { 4 | 8 } else { 4 }; // suspend | idle
+            let options = HashMap::from([("reason", Value::from(why))]);
+            let reply = self.bus.call_method(Some(PORTAL), "/org/freedesktop/portal/desktop",
+                Some("org.freedesktop.portal.Inhibit"), "Inhibit", &("", flags, options));
+            if let Ok(handle) = reply.and_then(|m| m.body().deserialize::<OwnedObjectPath>()) {
+                self.portal = Some(handle);
+                return;
+            }
         }
+        let what = if display { "idle:sleep" } else { "sleep" };
+        self.logind_fd = Connection::system()
+            .and_then(|sys| {
+                let m = sys.call_method(
+                    Some("org.freedesktop.login1"),
+                    "/org/freedesktop/login1",
+                    Some("org.freedesktop.login1.Manager"),
+                    "Inhibit",
+                    &(what, APP, why, "block"),
+                )?;
+                m.body().deserialize::<OwnedFd>()
+            })
+            .inspect_err(|e| eprintln!("awake: could not inhibit sleep: {e}"))
+            .ok();
     }
 
     fn release(&mut self) {
         for ((svc, path, iface), cookie) in self.cookies.drain(..) {
             let _ = self.bus.call_method(Some(svc), path, Some(iface), "UnInhibit", &(cookie,));
         }
+        if let Some(handle) = self.portal.take() {
+            let _ = self.bus.call_method(Some(PORTAL), &handle, Some("org.freedesktop.portal.Request"), "Close", &());
+        }
         self.logind_fd = None;
     }
 
     fn active(&self) -> bool {
-        !self.cookies.is_empty() || self.logind_fd.is_some()
+        !self.cookies.is_empty() || self.portal.is_some() || self.logind_fd.is_some()
     }
 }
 
@@ -227,6 +246,7 @@ struct AwakeTray {
     deadline: Deadline,
     selected: usize,
     display: bool,
+    icons: PathBuf,
     tx: Sender<Cmd>,
 }
 
@@ -240,15 +260,35 @@ fn settings_path() -> PathBuf {
     xdg_dir("XDG_CONFIG_HOME", ".config").join(APP).join("settings")
 }
 
-/// The user icon dir (~/.local/share/icons); our icons live in its hicolor theme.
-fn icons_dir() -> PathBuf {
-    xdg_dir("XDG_DATA_HOME", ".local/share").join("icons")
+fn autostart_path() -> PathBuf {
+    xdg_dir("XDG_CONFIG_HOME", ".config").join("autostart").join("awake.desktop")
 }
 
-/// Writes the embedded icons into the user's hicolor theme if they're missing or outdated.
-fn install_icons() {
+/// Turns "start at login" on (writes an autostart entry that runs this binary) or off.
+fn set_autostart(on: bool) -> io::Result<()> {
+    let path = autostart_path();
+    if !on {
+        return fs::remove_file(path);
+    }
+    let exe = env::current_exe()?;
+    let entry = DESKTOP_ENTRY.replace("Exec=awake", &format!("Exec={}", exe.display()));
+    fs::create_dir_all(path.parent().unwrap())?;
+    fs::write(path, entry)
+}
+
+/// The icon dir holding our icons: a package's (e.g. /usr/share/icons) if installed, otherwise
+/// the user's ~/.local/share/icons, where the embedded icons are written if missing or outdated.
+fn icons_dir() -> PathBuf {
+    let system = env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    let packaged = system.split(':').map(|d| PathBuf::from(d).join("icons")).find(|d| {
+        d.join("hicolor/scalable/status").join(format!("{ICON_ON}.svg")).exists()
+    });
+    if let Some(dir) = packaged {
+        return dir;
+    }
+    let user = xdg_dir("XDG_DATA_HOME", ".local/share").join("icons");
     for (rel, svg) in ICONS {
-        let path = icons_dir().join("hicolor").join(rel);
+        let path = user.join("hicolor").join(rel);
         if fs::read_to_string(&path).is_ok_and(|cur| cur == svg) {
             continue;
         }
@@ -257,6 +297,24 @@ fn install_icons() {
             eprintln!("awake: can't install icon {}: {e}", path.display());
         }
     }
+    user
+}
+
+/// Asks for a custom time with kdialog (Plasma) or zenity (GNOME and others).
+/// Ok(None) = cancelled; Err = neither tool is installed.
+fn ask_custom() -> Result<Option<String>, ()> {
+    const PROMPT: &str = "Stay awake for (90m, 1h30m) or until (17:30):";
+    let dialogs = [
+        ("kdialog", vec!["--title", "Awake", "--inputbox", PROMPT]),
+        ("zenity", vec!["--entry", "--title=Awake", "--text", PROMPT]),
+    ];
+    for (tool, args) in dialogs {
+        if let Ok(out) = Command::new(tool).args(args).output() {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return Ok(Some(text).filter(|t| out.status.success() && !t.is_empty()));
+        }
+    }
+    Err(())
 }
 
 impl AwakeTray {
@@ -291,18 +349,14 @@ impl AwakeTray {
         match i {
             OFF => self.turn_off(),
             CUSTOM => {
-                // kdialog blocks, so ask on another thread; the main loop applies the answer.
+                // The dialog blocks, so ask on another thread; the main loop applies the answer.
                 let tx = self.tx.clone();
-                thread::spawn(move || {
-                    let out = Command::new("kdialog")
-                        .args(["--title", "Awake", "--inputbox", "Stay awake for (90m, 1h30m) or until (17:30):"])
-                        .output();
-                    if let Some(out) = out.ok().filter(|o| o.status.success()) {
-                        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                        if !text.is_empty() {
-                            let _ = tx.send(Cmd::Custom(parse_deadline(&text)));
-                        }
-                    }
+                thread::spawn(move || match ask_custom() {
+                    Ok(Some(text)) => drop(tx.send(Cmd::Custom(parse_deadline(&text)))),
+                    Ok(None) => {}
+                    Err(()) => drop(tx.send(Cmd::Custom(Err(
+                        "Custom times need kdialog or zenity installed. Or use the command line: awake 90m".into(),
+                    )))),
                 });
             }
             _ => {
@@ -321,7 +375,7 @@ impl ksni::Tray for AwakeTray {
         "Awake".into()
     }
     fn icon_theme_path(&self) -> String {
-        icons_dir().to_string_lossy().into() // lets the panel find our icons without a cache refresh
+        self.icons.to_string_lossy().into() // lets the panel find our icons without a cache refresh
     }
     fn icon_name(&self) -> String {
         if self.inh.active() { ICON_ON } else { ICON_OFF }.into()
@@ -354,6 +408,17 @@ impl ksni::Tray for AwakeTray {
                     let _ = fs::write(&path, format!("display={}\n", t.display));
                     if t.inh.active() {
                         t.turn_on(t.deadline, t.selected); // re-acquire with the new screen setting
+                    }
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "Start at login".into(),
+                checked: autostart_path().exists(),
+                activate: Box::new(|t: &mut Self| {
+                    if let Err(e) = set_autostart(!autostart_path().exists()) {
+                        notify(&t.inh.bus, &format!("Couldn't change start at login: {e}"));
                     }
                 }),
                 ..Default::default()
@@ -395,8 +460,7 @@ fn run_tray() {
     })
     .expect("signal handler");
 
-    install_icons();
-    let tray = AwakeTray { inh: Inhibitor::new(bus), deadline: None, selected: OFF, display, tx };
+    let tray = AwakeTray { inh: Inhibitor::new(bus), deadline: None, selected: OFF, display, icons: icons_dir(), tx };
     // assume_sni_available: at login we may start before the panel is up
     let handle = tray.assume_sni_available(true).spawn().unwrap_or_else(|e| {
         eprintln!("awake: can't show tray icon: {e}");
