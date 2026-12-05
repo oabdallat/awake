@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "awake --tray",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": { "args": ["build", "--bin=awake"] },
+      "args": ["--tray"],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}
