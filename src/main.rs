@@ -8,7 +8,7 @@
 
 use chrono::{DateTime, Duration, Local, NaiveTime};
 use ksni::blocking::TrayMethods;
-use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem};
+use ksni::menu::{CheckmarkItem, StandardItem};
 use ksni::{MenuItem, ToolTip};
 use std::collections::HashMap;
 use std::process::{Command, exit};
@@ -233,7 +233,6 @@ const MODES: [(&str, &str); 8] = [
     ("Custom…", "custom"),
 ];
 const OFF: usize = 0;
-const INDEFINITE: usize = 1;
 const CUSTOM: usize = 7;
 
 enum Cmd {
@@ -244,7 +243,6 @@ enum Cmd {
 struct AwakeTray {
     inh: Inhibitor,
     deadline: Deadline,
-    selected: usize,
     display: bool,
     icons: PathBuf,
     tx: Sender<Cmd>,
@@ -318,16 +316,14 @@ fn ask_custom() -> Result<Option<String>, ()> {
 }
 
 impl AwakeTray {
-    fn turn_on(&mut self, deadline: Deadline, selected: usize) {
+    fn turn_on(&mut self, deadline: Deadline) {
         self.deadline = deadline;
-        self.selected = selected;
         self.inh.acquire(self.display, &format!("Staying awake {}", describe(deadline)));
     }
 
     fn turn_off(&mut self) {
         self.inh.release();
         self.deadline = None;
-        self.selected = OFF;
     }
 
     fn tick(&mut self) {
@@ -361,7 +357,7 @@ impl AwakeTray {
             }
             _ => {
                 let deadline = parse_deadline(MODES[i].1).expect("preset durations parse");
-                self.turn_on(deadline, i);
+                self.turn_on(deadline);
             }
         }
     }
@@ -383,20 +379,20 @@ impl ksni::Tray for AwakeTray {
     fn tool_tip(&self) -> ToolTip {
         ToolTip { title: "Awake".into(), description: self.status(), ..Default::default() }
     }
-    fn activate(&mut self, _x: i32, _y: i32) {
-        // left click: toggle indefinite on/off
-        if self.inh.active() { self.turn_off() } else { self.turn_on(None, INDEFINITE) }
-    }
+    const MENU_ON_ACTIVATE: bool = true; // left click opens the menu, same as right click
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        vec![
-            StandardItem { label: self.status(), enabled: false, ..Default::default() }.into(),
-            MenuItem::Separator,
-            RadioGroup {
-                selected: self.selected,
-                select: Box::new(|t: &mut Self, i| t.select(i)),
-                options: MODES.iter().map(|(label, _)| RadioItem { label: (*label).into(), ..Default::default() }).collect(),
+        let modes = MODES.iter().enumerate().map(|(i, (label, _))| {
+            StandardItem {
+                label: (*label).into(),
+                activate: Box::new(move |t: &mut Self| t.select(i)),
+                ..Default::default()
             }
-            .into(),
+            .into()
+        });
+        let mut items = vec![StandardItem { label: self.status(), enabled: false, ..Default::default() }.into()];
+        items.push(MenuItem::Separator);
+        items.extend(modes);
+        items.extend([
             MenuItem::Separator,
             CheckmarkItem {
                 label: "Keep screen on".into(),
@@ -407,7 +403,7 @@ impl ksni::Tray for AwakeTray {
                     let _ = fs::create_dir_all(path.parent().unwrap());
                     let _ = fs::write(&path, format!("display={}\n", t.display));
                     if t.inh.active() {
-                        t.turn_on(t.deadline, t.selected); // re-acquire with the new screen setting
+                        t.turn_on(t.deadline); // re-acquire with the new screen setting
                     }
                 }),
                 ..Default::default()
@@ -434,7 +430,8 @@ impl ksni::Tray for AwakeTray {
                 ..Default::default()
             }
             .into(),
-        ]
+        ]);
+        items
     }
 }
 
@@ -460,7 +457,7 @@ fn run_tray() {
     })
     .expect("signal handler");
 
-    let tray = AwakeTray { inh: Inhibitor::new(bus), deadline: None, selected: OFF, display, icons: icons_dir(), tx };
+    let tray = AwakeTray { inh: Inhibitor::new(bus), deadline: None, display, icons: icons_dir(), tx };
     // assume_sni_available: at login we may start before the panel is up
     let handle = tray.assume_sni_available(true).spawn().unwrap_or_else(|e| {
         eprintln!("awake: can't show tray icon: {e}");
@@ -470,7 +467,7 @@ fn run_tray() {
     loop {
         match rx.recv_timeout(std::time::Duration::from_secs(1)) {
             Ok(Cmd::Custom(Ok(deadline))) => {
-                handle.update(|t| t.turn_on(deadline, CUSTOM));
+                handle.update(|t| t.turn_on(deadline));
             }
             Ok(Cmd::Custom(Err(msg))) => {
                 handle.update(|t| notify(&t.inh.bus, &msg));

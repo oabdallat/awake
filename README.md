@@ -43,7 +43,7 @@ If you try it on one of these, please open an issue with how it went.
 Right-click: **Off · Indefinitely · 30m · 1h · 2h · 4h · 8h · Custom…**, **Keep screen on** (on by
 default; untick it to let the screen dim, lock and turn off while the PC itself stays awake) and
 **Start at login**.
-Left-click toggles indefinite on/off. The tooltip shows the time left; a notification appears when it ends.
+Left-click opens the same menu. The tooltip shows the time left; a notification appears when it ends.
 Custom asks with `kdialog` or `zenity` and accepts `90m`, `1h30m`, `45` (minutes) or a clock time like `17:30`.
 
 ## CLI
