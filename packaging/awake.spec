@@ -13,6 +13,7 @@ URL:            https://github.com/oabdallat/awake
 Source0:        %{name}-%{version}.tar.gz
 Source1:        %{name}-%{version}-vendor.tar.gz
 
+BuildRequires:  appstream
 BuildRequires:  cargo
 BuildRequires:  rust
 Recommends:     (kdialog or zenity)
@@ -37,10 +38,19 @@ cargo build --release --locked --offline
 
 %check
 cargo test --release --locked --offline
+appstreamcli validate --no-net packaging/io.github.oabdallat.awake.metainfo.xml
 
 %install
 install -Dpm755 target/release/%{name} %{buildroot}%{_bindir}/%{name}
 install -Dpm644 packaging/%{name}.desktop %{buildroot}%{_datadir}/applications/%{name}.desktop
+install -Dpm644 -t %{buildroot}%{_metainfodir} packaging/io.github.oabdallat.awake.metainfo.xml
+# Discover only lists apps whose AppStream data names their package. That is only read from catalog
+# files, and COPR doesn't publish one, so ship a catalog made from the metainfo.
+mkdir -p %{buildroot}%{_datadir}/swcatalog/xml
+sed -e 's|^<component .*|<components version="1.0" origin="%{name}">\n&|' \
+    -e 's|^  <id>.*|&\n  <pkgname>%{name}</pkgname>|' \
+    -e 's|^</component>|&\n</components>|' \
+    packaging/io.github.oabdallat.awake.metainfo.xml > %{buildroot}%{_datadir}/swcatalog/xml/%{name}.xml
 install -Dpm644 assets/icons/%{name}.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/%{name}.svg
 install -Dpm644 -t %{buildroot}%{_datadir}/icons/hicolor/scalable/status assets/icons/%{name}-{on,off}-symbolic.svg
 
@@ -49,5 +59,7 @@ install -Dpm644 -t %{buildroot}%{_datadir}/icons/hicolor/scalable/status assets/
 %doc README.md
 %{_bindir}/%{name}
 %{_datadir}/applications/%{name}.desktop
+%{_metainfodir}/io.github.oabdallat.awake.metainfo.xml
+%{_datadir}/swcatalog/xml/%{name}.xml
 %{_datadir}/icons/hicolor/scalable/apps/%{name}.svg
 %{_datadir}/icons/hicolor/scalable/status/%{name}-*-symbolic.svg

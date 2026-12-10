@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- App stores (KDE Discover, GNOME Software) build Awake's page from this file. -->
+<component type="desktop-application">
+  <id>io.github.oabdallat.awake</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Awake</name>
+  <summary>Keep the PC awake for a set time</summary>
+  <developer id="io.github.oabdallat">
+    <name>Osama Abdallat</name>
+  </developer>
+  <description>
+    <p>
+      Keeps the PC from sleeping for a set time, from a system tray icon or the command line.
+      Pick a preset, a custom duration or a clock time, and choose whether the screen stays on too.
+    </p>
+    <p>
+      When the time is up, your normal power settings apply again. On GNOME, the tray icon needs
+      the AppIndicator extension.
+    </p>
+  </description>
+  <launchable type="desktop-id">awake.desktop</launchable>
+  <icon type="stock">awake</icon>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <url type="homepage">https://github.com/oabdallat/awake</url>
+  <url type="bugtracker">https://github.com/oabdallat/awake/issues</url>
+  <provides>
+    <binary>awake</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

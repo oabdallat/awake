@@ -33,7 +33,7 @@ Packages don't turn on autostart; tick **Start at login** in the tray menu.
 | Desktop | Status | Notes |
 |---|---|---|
 | KDE Plasma 6 | ✅ Tested | Everything works out of the box. |
-| GNOME | Expected to work, not yet tested | The tray needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/) (Ubuntu ships it). Without it, use the CLI. |
+| GNOME | ✅ Tested (Ubuntu 26.04) | The tray needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/) (Ubuntu ships it). Without it, use the CLI. |
 | COSMIC | Expected to work, not yet tested | |
 | Others (Xfce, Cinnamon, …) | Expected to work, not yet tested | |
 
