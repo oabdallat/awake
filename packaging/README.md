@@ -3,6 +3,7 @@
 | File | Used by |
 |---|---|
 | `awake.desktop` | every package, `install.sh` and the tray's "Start at login" (embedded in the binary) |
+| `io.github.oabdallat.awake.metainfo.xml` | the RPM and `.deb`: the app page in software centers (the spec also turns it into the catalog file Discover needs) |
 | `awake.spec` | the Fedora RPM (COPR); `@VERSION@` is filled in from `Cargo.toml` |
 | `../.copr/Makefile` | COPR: builds the source RPM with the crates vendored, so the RPM build runs offline |
 | `../.github/workflows/release.yml` | GitHub releases: `.deb` and tarball with a static (musl) binary |
