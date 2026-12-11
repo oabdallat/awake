@@ -1,0 +1,50 @@
+# AppStream catalog, installed to swcatalog/yaml in /usr/share (RPM) or /var/lib (.deb). Discover and
+# Ubuntu's App Center list an installed package only if a catalog names it, and our package sources
+# don't publish one.
+# Keep the texts in sync with io.github.oabdallat.awake.metainfo.xml.
+---
+File: DEP-11
+Version: "1.0"
+Origin: awake
+---
+Type: desktop-application
+ID: io.github.oabdallat.awake
+Package: awake
+ProjectLicense: MIT
+Name:
+  C: Awake
+Summary:
+  C: Keep the PC awake for a set time
+Description:
+  C: >-
+    <p>Keeps the PC from sleeping for a set time, from a system tray icon or the command line.
+    Pick a preset, a custom duration or a clock time, and choose whether the screen stays on too.</p>
+    <p>When the time is up, your normal power settings apply again. On GNOME, the tray icon needs
+    the AppIndicator extension.</p>
+Developer:
+  id: io.github.oabdallat
+  name:
+    C: Osama Abdallat
+Categories:
+- Utility
+Url:
+  homepage: https://github.com/oabdallat/awake
+  bugtracker: https://github.com/oabdallat/awake/issues
+Icon:
+  # A file for Discover, a URL for App Center (sandboxed, it can't see ours). Neither finds it by theme name.
+  local:
+  - name: /usr/share/icons/hicolor/scalable/apps/awake.svg
+    width: 128
+    height: 128
+  remote:
+  - url: https://raw.githubusercontent.com/oabdallat/awake/main/assets/icons/awake-512.png
+    width: 512
+    height: 512
+Launchable:
+  desktop-id:
+  - awake.desktop
+Provides:
+  binaries:
+  - awake
+ContentRating:
+  oars-1.1: {}
